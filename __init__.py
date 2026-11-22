@@ -243,31 +243,29 @@ def overlay_image(base_image, overlay_image, mask_image, map, obj_props):
 
     mask_image_node = nodes.new("CompositorNodeImage")
     mask_image_node.image = mask_image
-    
-    # OVERLAY
-    alpha_over = nodes.new("CompositorNodeAlphaOver")
-    links.new(base_image_node.outputs[0], alpha_over.inputs.get("Background"))
-    links.new(overlay_image_node.outputs[0], alpha_over.inputs.get("Foreground"))
-    links.new(mask_image_node.outputs[0], alpha_over.inputs.get("Factor"))
-    last_node = alpha_over
-    
 
-    # ANTI-ALIASING
+    mask_node = mask_image_node
+
+    # ANTI-ALIAS THE OVERLAY MASK
     if obj_props and obj_props.anti_aliasing > 0.0:
-        # import from node_groups file
         script_path = bpy.utils.script_path_user()
         node_group_file = os.path.join(script_path, "addons", "EZBake", "node_groups.blend")
         with bpy.data.libraries.load(node_group_file, link=False) as (data_from, data_to):
             data_to.node_groups = ["Fake anti-aliasing"]
 
-        # blender's built in anti aliasing doesnt anti-alias perfectly straight edges which i wanted
-        # anti_aliasing = nodes.new("CompositorNodeAntiAliasing")
         anti_aliasing = nodes.new("CompositorNodeGroup")
         anti_aliasing.node_tree = bpy.data.node_groups["Fake anti-aliasing"]
         anti_aliasing.inputs.get("Factor").default_value = obj_props.anti_aliasing
-        links.new(last_node.outputs[0], anti_aliasing.inputs.get("Image"))
+        links.new(mask_node.outputs[0], anti_aliasing.inputs.get("Image"))
         to_remove.append(anti_aliasing.node_tree)
-        last_node = anti_aliasing
+        mask_node = anti_aliasing
+    
+    # OVERLAY
+    alpha_over = nodes.new("CompositorNodeAlphaOver")
+    links.new(base_image_node.outputs[0], alpha_over.inputs.get("Background"))
+    links.new(overlay_image_node.outputs[0], alpha_over.inputs.get("Foreground"))
+    links.new(mask_node.outputs[0], alpha_over.inputs.get("Factor"))
+    last_node = alpha_over
 
     # SHARPENING
     if obj_props and obj_props.sharpening > 0.0:
