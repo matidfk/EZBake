@@ -78,6 +78,7 @@ class OBJECT_OT_ez_bake(bpy.types.Operator):
             
         
         macro.define("object.ez_bake_post")
+        context.scene.ez_bake_current_step = 0
 
         bpy.ops.object.ez_bake_macro("INVOKE_DEFAULT")
 
@@ -168,8 +169,11 @@ def preview_shader_node_input(material, map):
     
     nodes = material.node_tree.nodes
     links = material.node_tree.links
-    shader_node = next((n for n in nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"), None)
+
     output_node = next((n for n in nodes if n.bl_idname == "ShaderNodeOutputMaterial"), None)
+    shader_link = next((l for l in links if l.to_socket == output_node.inputs[0]), None)
+    shader_node = shader_link.from_node
+    shader_node.name = "EZBake_shader"
     input = shader_node.inputs.get(MAP_INPUT_DICT[map])
     
     if input.is_linked:
@@ -187,8 +191,8 @@ def preview_shader_node_input(material, map):
 def reconnect_shader_node_to_output(material):
     nodes = material.node_tree.nodes
     links = material.node_tree.links
-    shader_node = next((n for n in nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"), None)
     output_node = next((n for n in nodes if n.bl_idname == "ShaderNodeOutputMaterial"), None)
+    shader_node = next((n for n in nodes if n.name == "EZBake_shader"), None)
     links.remove(output_node.inputs[0].links[0])
     links.new(shader_node.outputs[0], output_node.inputs[0])
 
@@ -222,7 +226,21 @@ def setup_overlay(object, overlay_index):
             bpy.context.view_layer.objects.active = object
 
 
+
+# This is needed since 5.3 as the viewer node image wont update unless its open somewhere
+def ensure_viewer_in_image_editor():
+    viewer = bpy.data.images.get("Viewer Node")
+    # bpy.ops.wm.window_new()
+    area = min(bpy.context.window_manager.windows[-1].screen.areas, key=lambda a: a.width * a.height)
+    area.type = "IMAGE_EDITOR"
+    for space in area.spaces:
+        if space.type == "IMAGE_EDITOR":
+            space.image = viewer
+    return bpy.context.window_manager.windows[-1]
+
+
 def overlay_image(base_image, overlay_image, mask_image, map, obj_props):
+    viewer_window = ensure_viewer_in_image_editor()
     node_group = bpy.data.node_groups.new("EZ_Bake_overlay_comp", "CompositorNodeTree")
     bpy.context.scene.render.compositor_device = "GPU"
     bpy.context.scene.compositing_node_group = node_group
@@ -290,8 +308,8 @@ def overlay_image(base_image, overlay_image, mask_image, map, obj_props):
     output = nodes.new("NodeGroupOutput")
     output.location = (600, 100)
     links.new(last_node.outputs[0], output.inputs[0])
-    
-    bpy.ops.render.render(animation=False, write_still=False, use_viewport=False, layer="", scene="")
+
+    bpy.ops.render.render(animation=False, write_still=False, use_viewport=False)
     
     viewer = bpy.data.images.get("Viewer Node")
     base_image.pixels = viewer.pixels
@@ -299,6 +317,10 @@ def overlay_image(base_image, overlay_image, mask_image, map, obj_props):
     for ng in to_remove:
         bpy.data.node_groups.remove(ng)
     bpy.data.images.remove(overlay_image)
+    
+
+    # with bpy.context.temp_override(window=viewer_window):
+    #     bpy.ops.wm.window_close()
    
 class OBJECT_OT_ez_bake_setup(bpy.types.Operator):
     bl_idname = "object.ez_bake_setup"
@@ -459,6 +481,10 @@ class OBJECT_OT_ez_bake_pre(bpy.types.Operator):
     def execute(self, context):
         context.scene.render.engine = "CYCLES"
         context.scene.cycles.samples = context.object.ez_bake_object_props.samples
+        # todo: set resolution to the selected value, but keep the original resolution for later restoration
+        context.scene.render.resolution_x = int(context.object.ez_bake_object_props.resolution)
+        context.scene.render.resolution_y = int(context.object.ez_bake_object_props.resolution)
+        context.scene.render.resolution_percentage = 100
         
         return {'FINISHED'}
 

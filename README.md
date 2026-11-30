@@ -6,12 +6,12 @@ Blender add-on to streamline and simplify the baking process
 
 # TODO:
 - add PNG compression amount option?
+- blender's current bake cant sample through alpha in shaders (e.g. leaves) - add a billboard mode using cameras for this
 - add support for other and custom maps
 - add stricter pre-checks and errors
 - write docs and make screenshots
 - support multiple objects at once?
 - ORM map and Alpha packing
-- other post process like sharpen perhaps
 
 # Features:
 - Baking color/roughness/metallic/normal/emission/alpha maps
