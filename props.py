@@ -1,4 +1,5 @@
 import bpy
+import math
 
 class EzBakeOverlayLayer(bpy.types.PropertyGroup):
     enabled: bpy.props.BoolProperty(name="Enabled", default=True)
@@ -7,6 +8,45 @@ class EzBakeOverlayLayer(bpy.types.PropertyGroup):
     collection: bpy.props.PointerProperty(type=bpy.types.Collection)
 
 class EzBakeObjectProps(bpy.types.PropertyGroup):
+    use_billboard_mode: bpy.props.BoolProperty(
+        name="Enable Billboard mode",
+        description="Enable billboard settings",
+        default=False)
+    
+    mode: bpy.props.EnumProperty(
+        name="Mode",
+        items=[
+            ('BAKE', "Bake", "Bake the object to a texture"),
+            ('BILLBOARD', "Billboard", "Bake the object to a billboard texture"),
+        ]
+    )
+    billboard_angle_preset: bpy.props.EnumProperty(
+        name="Angle Preset",
+        description="Choose a side view preset or set a custom angle",
+        items=[
+            ('TOP', "Top", "Top view"),
+            ('BOTTOM', "Bottom", "Bottom view"),
+            ('FRONT', "Front", "Front view"),
+            ('BACK', "Back", "Back view"),
+            ('LEFT', "Left", "Left view"),
+            ('RIGHT', "Right", "Right view"),
+            ('CUSTOM', "Custom", "Set a custom Euler angle"),
+        ],
+        default='FRONT')
+    billboard_angle: bpy.props.FloatVectorProperty(
+        name="Angle",
+        description="Euler rotation for the billboard view",
+        subtype='EULER',
+        size=3,
+        default=(math.radians(90), 0.0, 0.0))
+    billboard_margin: bpy.props.IntProperty(
+        name="Margin",
+        description="Padding around the object as a percentage of image dimensions",
+        min=0,
+        max=100,
+        default=10,
+        subtype="PERCENTAGE")
+
     resolution: bpy.props.EnumProperty(
         name="Resolution",
         items=[

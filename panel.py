@@ -63,6 +63,42 @@ class OBJECT_PT_ez_bake(bpy.types.Panel):
         box = layout.row()
         box.scale_y = 2.0
         box.operator("object.ez_bake")
+
+        # header, panel = layout.panel("ez_bake_billboard_test")
+        # header.prop(obj_props, "mode", expand=True)
+        # if panel:
+        #     if obj_props.mode == 'BAKE':
+        #         panel.label(text="Bake the object to a texture")
+        #           UV map
+        #           overlays?
+        #     elif obj_props.mode == 'BILLBOARD':
+        #         panel.label(text="Bake the object to a billboard texture")
+        #        Angle
+        #       Margin
+                    
+            
+
+        # BILLBOARD SETTINGS
+        header, panel = layout.panel("ez_bake_billboard")
+        header.label(text="Billboard", icon="CAMERA_DATA")
+        header.prop(obj_props, "use_billboard_mode", text="")
+        if panel:
+            panel.enabled = obj_props.use_billboard_mode
+            row = panel.row()
+            split = row.split(factor=0.5, align=True)
+            split.label(text="Angle")
+            split.prop(obj_props, "billboard_angle_preset", text="")
+            if obj_props.billboard_angle_preset == 'CUSTOM':
+                row = panel.row()
+                split = row.split(factor=0.5, align=True)
+                split.label(text="Custom angle")
+                split.prop(obj_props, "billboard_angle", text="")
+            row = panel.row()
+            split = row.split(factor=0.5, align=True)
+            split.label(text="Margin")
+            split.prop(obj_props, "billboard_margin", text="")
+            panel.separator()
+            panel.operator("object.ez_bake_setup_billboard_object", icon="MESH_PLANE")
         
         # MAPS DROPDOWN
         header, panel = layout.panel("ez_bake_maps")
