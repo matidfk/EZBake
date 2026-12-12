@@ -5,6 +5,7 @@ from bpy.app.handlers import persistent
 
 from . import panel
 from . import props
+from . import utils
 
 bl_info = {
     "name": "EZ Bake",
@@ -55,6 +56,8 @@ class OBJECT_OT_ez_bake(bpy.types.Operator):
             add_bake(macro, "metallic")
         if obj_props.bake_normal:
             add_bake(macro, "normal")
+        if obj_props.bake_ao:
+            add_bake(macro, "ao")
         if obj_props.bake_emission:
             add_bake(macro, "emission")
         if obj_props.bake_alpha:
@@ -73,6 +76,8 @@ class OBJECT_OT_ez_bake(bpy.types.Operator):
                     add_bake(macro, "metallic", overlay_index=layer_index)
                 if obj_props.bake_normal:
                     add_bake(macro, "normal", overlay_index=layer_index)
+                if obj_props.bake_ao:
+                    add_bake(macro, "ao", overlay_index=layer_index)
                 if obj_props.bake_emission:
                     add_bake(macro, "emission", overlay_index=layer_index)
             
@@ -80,6 +85,8 @@ class OBJECT_OT_ez_bake(bpy.types.Operator):
         macro.define("object.ez_bake_post")
         context.scene.ez_bake_current_step = 0
 
+        self._bake_scene = context.scene
+        self._bake_scene_state = utils.capture_bake_scene_state(context.scene)
         bpy.ops.object.ez_bake_macro("INVOKE_DEFAULT")
 
         self._timer = context.window_manager.event_timer_add(0.1, window=context.window)
@@ -90,13 +97,16 @@ class OBJECT_OT_ez_bake(bpy.types.Operator):
     # needed to keep the macro running, otherwise it gets stuck until the user updates ui eg. via moving mouse
     def modal(self, context, event):
         if context.scene.ez_bake_steps == "":
+            utils.restore_bake_scene_state(self._bake_scene, self._bake_scene_state)
+            self._bake_scene = None
+            self._bake_scene_state = None
             context.window_manager.event_timer_remove(self._timer)
             self._timer = None
             return {"FINISHED"}
         
         return {"PASS_THROUGH"}
 
-NON_COLOR_MAPS = ["normal", "roughness", "metallic", "alpha"]
+NON_COLOR_MAPS = ["normal", "ao", "roughness", "metallic", "alpha"]
 def setup_target_image(object, map, overlay_index):
     TARGET_IMAGE_NAME = f'{object.name}_{map}'
     if overlay_index != -1:
@@ -164,7 +174,7 @@ def setup_target_node(material, map, overlay_index):
 
 MAP_INPUT_DICT = {"color": "Base Color", "alpha": "Alpha", "roughness": "Roughness", "metallic": "Metallic", "emission": "Emission Color"}
 def preview_shader_node_input(material, map):
-    if map == "normal":
+    if map in {"normal", "ao"}:
         return
     
     nodes = material.node_tree.nodes
@@ -227,20 +237,8 @@ def setup_overlay(object, overlay_index):
 
 
 
-# This is needed since 5.3 as the viewer node image wont update unless its open somewhere
-def ensure_viewer_in_image_editor():
-    viewer = bpy.data.images.get("Viewer Node")
-    # bpy.ops.wm.window_new()
-    area = min(bpy.context.window_manager.windows[-1].screen.areas, key=lambda a: a.width * a.height)
-    area.type = "IMAGE_EDITOR"
-    for space in area.spaces:
-        if space.type == "IMAGE_EDITOR":
-            space.image = viewer
-    return bpy.context.window_manager.windows[-1]
-
-
 def overlay_image(base_image, overlay_image, mask_image, map, obj_props):
-    viewer_window = ensure_viewer_in_image_editor()
+    viewer_window = utils.ensure_viewer_in_image_editor()
     node_group = bpy.data.node_groups.new("EZ_Bake_overlay_comp", "CompositorNodeTree")
     bpy.context.scene.render.compositor_device = "GPU"
     bpy.context.scene.compositing_node_group = node_group
@@ -381,6 +379,8 @@ def add_bake(macro, map, overlay_index=-1):
     bake.properties.type = "EMIT"
     if map == "normal":
         bake.properties.type = "NORMAL"
+    elif map == "ao":
+        bake.properties.type = "AO"
     
     cleanup = macro.define("object.ez_bake_cleanup")
     cleanup.properties.map = map
@@ -452,22 +452,7 @@ class OBJECT_OT_ez_bake_cleanup(bpy.types.Operator):
         
         if not (self.overlay_index != -1 and self.map == "alpha"):
             image = bpy.data.images.get(f"{obj.name}_{self.map}")
-            
-            if obj_props.save_path == "":
-                image.pack()
-            else:
-                FORMAT_DICT = {
-                #  option fileext blenderformat
-                    "JPG": ["jpg", "JPEG"],
-                    "PNG": ["png", "PNG"]
-                }
-                file_ext = FORMAT_DICT[obj_props.file_format][0]
-                image.file_format = FORMAT_DICT[obj_props.file_format][1]
-                image.filepath_raw = f"{obj_props.save_path}/{obj.name}_{self.map}.{file_ext}"
-                if obj_props.file_format == "JPG":
-                    image.save(quality=obj_props.file_format_quality)
-                else:
-                    image.save()
+            utils.persist_baked_image(image, obj, self.map, obj_props, context.scene)
             
         
         context.scene.ez_bake_current_step += 1
@@ -479,6 +464,7 @@ class OBJECT_OT_ez_bake_pre(bpy.types.Operator):
     bl_options = {"INTERNAL"}
     
     def execute(self, context):
+        utils.disable_baked_material_modifier(context.object)
         context.scene.render.engine = "CYCLES"
         context.scene.cycles.samples = context.object.ez_bake_object_props.samples
         # todo: set resolution to the selected value, but keep the original resolution for later restoration
@@ -490,84 +476,177 @@ class OBJECT_OT_ez_bake_pre(bpy.types.Operator):
 
 def setup_update_baked_material(obj):
     material = bpy.data.materials.get(obj.name)
-    
+    is_new_material = material is None
     if material is None:
         material = bpy.data.materials.new(name=obj.name)
-        nodes = material.node_tree.nodes
-        links = material.node_tree.links
-        
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+
+    if is_new_material:
         nodes.clear()
 
-        # Add a Principled BSDF shader node
+    principled_bsdf = next(
+        (node for node in nodes if node.bl_idname == "ShaderNodeBsdfPrincipled"),
+        None,
+    )
+    if principled_bsdf is None:
         principled_bsdf = nodes.new(type="ShaderNodeBsdfPrincipled")
-        principled_bsdf.location = (0, 0)
+    principled_bsdf.location = (0, 100)
 
-        # Add an output node
+    material_output = next(
+        (node for node in nodes if node.bl_idname == "ShaderNodeOutputMaterial"),
+        None,
+    )
+    if material_output is None:
         material_output = nodes.new(type="ShaderNodeOutputMaterial")
-        material_output.location = (400, 0)
+        links.new(principled_bsdf.outputs["BSDF"], material_output.inputs["Surface"])
+    material_output.location = (350, 100)
 
-        # Link Principled BSDF to Material Output
-        links.new(principled_bsdf.outputs["BSDF"],
-                  material_output.inputs["Surface"])
+    bake_props = obj.ez_bake_object_props
+    bake_maps = {
+        "color": bake_props.bake_color,
+        "ao": bake_props.bake_ao,
+        "alpha": bake_props.bake_alpha,
+        "emission": bake_props.bake_emission,
+        "roughness": bake_props.bake_roughness,
+        "metallic": bake_props.bake_metallic,
+        "normal": bake_props.bake_normal,
+    }
+    locations = {
+        "color": (-700, 400),
+        "ao": (-700, 100),
+        "roughness": (-700, -200),
+        "metallic": (-700, -500),
+        "normal": (-700, -800),
+        "alpha": (-700, -1100),
+        "emission": (-700, -1400),
+    }
 
-        # Function to add an image texture node and link it to a given principled input
-        def add_image_texture(map, location):
-            image_name = f"{obj.name}_{map}"
-            image = bpy.data.images.get(image_name)
-            if image:
-                texture_node = nodes.new(type="ShaderNodeTexImage")
-                texture_node.image = image
-                texture_node.location = location
-                principled_input = MAP_INPUT_DICT[map]
-                links.new(texture_node.outputs["Color"],
-                          principled_bsdf.inputs[principled_input])
+    for map_name, enabled in bake_maps.items():
+        image = bpy.data.images.get(f"{obj.name}_{map_name}") if enabled else None
+        texture_nodes = [
+            node for node in nodes
+            if node.bl_idname == "ShaderNodeTexImage"
+            and node.image is not None
+            and node.image.name == f"{obj.name}_{map_name}"
+        ]
 
-        # --- COLOR ---
-        add_image_texture("color", (-300, 200))
-        # --- ALPHA ---
-        # only add alpha if selected, otherwise it is a generated all white image needed only for overlays
-        if obj.ez_bake_object_props.bake_alpha:
-            add_image_texture("alpha", (-300, -600))
-        # --- EMISSION ---
-        add_image_texture("emission", (-300, -800))
-        if bpy.data.images.get(f'{obj.name}_Emission') is not None:
-            principled_bsdf.inputs["Emission Strength"].default_value = 1.0
+        if image is None:
+            for texture_node in texture_nodes:
+                nodes.remove(texture_node)
+            managed_node = nodes.get(f"EZBake_baked_{map_name}")
+            if managed_node is not None:
+                nodes.remove(managed_node)
+            if map_name == "normal":
+                normal_node = nodes.get("EZBake_baked_normal_map")
+                if normal_node is not None:
+                    nodes.remove(normal_node)
+            continue
+
+        texture_node = nodes.get(f"EZBake_baked_{map_name}")
+        if texture_node is None:
+            texture_node = texture_nodes[0] if texture_nodes else nodes.new(type="ShaderNodeTexImage")
+        for duplicate_node in texture_nodes:
+            if duplicate_node != texture_node:
+                nodes.remove(duplicate_node)
+        texture_node.name = f"EZBake_baked_{map_name}"
+        texture_node.label = f"Baked {map_name.title()}"
+        texture_node.image = image
+        texture_node.location = locations[map_name]
+
+        if map_name == "normal":
+            normal_map_node = nodes.get("EZBake_baked_normal_map")
+            if normal_map_node is None:
+                normal_map_node = nodes.new(type="ShaderNodeNormalMap")
+            normal_map_node.location = (-350, -800)
+            for link in list(normal_map_node.inputs["Color"].links):
+                links.remove(link)
+            links.new(texture_node.outputs["Color"], normal_map_node.inputs["Color"])
+            target_input = principled_bsdf.inputs.get("Normal")
+            source_socket = normal_map_node.outputs["Normal"]
+        else:
+            target_input = principled_bsdf.inputs.get(MAP_INPUT_DICT.get(map_name, ""))
+            source_socket = texture_node.outputs.get("Color")
+
+        if target_input is not None and source_socket is not None:
+            for link in list(target_input.links):
+                links.remove(link)
+            links.new(source_socket, target_input)
+
+        if map_name in NON_COLOR_MAPS:
+            image.colorspace_settings.name = "Non-Color"
+
+    color_node = nodes.get("EZBake_baked_color")
+    ao_node = nodes.get("EZBake_baked_ao")
+    ao_multiply_node = nodes.get("EZBake_baked_ao_multiply")
+    if color_node is not None and ao_node is not None:
+        if ao_multiply_node is None:
+            ao_multiply_node = nodes.new(type="ShaderNodeMixRGB")
+            ao_multiply_node.name = "EZBake_baked_ao_multiply"
+        ao_multiply_node.label = "AO Multiply"
+        ao_multiply_node.blend_type = "MULTIPLY"
+        ao_multiply_node.inputs["Fac"].default_value = 1.0
+        ao_multiply_node.location = (-350, 400)
+        for socket in (ao_multiply_node.inputs["Color1"], ao_multiply_node.inputs["Color2"]):
+            for link in list(socket.links):
+                links.remove(link)
+        links.new(color_node.outputs["Color"], ao_multiply_node.inputs["Color1"])
+        links.new(ao_node.outputs["Color"], ao_multiply_node.inputs["Color2"])
+        base_color_input = principled_bsdf.inputs.get("Base Color")
+        for link in list(base_color_input.links):
+            links.remove(link)
+        links.new(ao_multiply_node.outputs["Color"], base_color_input)
+    elif ao_multiply_node is not None:
+        nodes.remove(ao_multiply_node)
+
+    emission_strength = principled_bsdf.inputs.get("Emission Strength")
+    if emission_strength is not None and bake_maps["emission"] and bpy.data.images.get(f"{obj.name}_emission"):
+        emission_strength.default_value = 1.0
 
 
-        # --- ORM ---
-#        if bpy.data.images.get(f'{obj.name}_ORM'):
-#            orm_node = nodes.new(type="ShaderNodeTexImage")
-#            orm_node.image = bpy.data.images.get(f'{obj.name}_ORM')
-#            orm_node.location = (-500, 0)
+def add_baked_material_modifier(obj, material):
+    node_group = bpy.data.node_groups.get("EZBake")
+    if node_group is None:
+        node_group_file = os.path.join(os.path.dirname(__file__), "node_groups.blend")
+        with bpy.data.libraries.load(node_group_file, link=False) as (data_from, data_to):
+            data_to.node_groups = ["EZBake"]
+        node_group = bpy.data.node_groups.get("EZBake")
 
-#            # Create a Separate RGB node to split ORM channels
-#            separate_rgb = nodes.new(type="ShaderNodeSeparateRGB")
-#            separate_rgb.location = (-300, 0)
-#            links.new(orm_node.outputs["Color"], separate_rgb.inputs["Image"])
+    material_socket = next(
+        socket
+        for socket in node_group.interface.items_tree
+        if socket.item_type == "SOCKET"
+        and socket.in_out == "INPUT"
+        and socket.name == "Material"
+        and socket.socket_type == "NodeSocketMaterial"
+    )
 
-#            # Link ORM channels to the Principled BSDF shader inputs
-#            # links.new(separate_rgb.outputs["R"], principled_bsdf.inputs["Ambient Occlusion"])
-#            links.new(separate_rgb.outputs["G"], principled_bsdf.inputs["Roughness"])
-#            links.new(separate_rgb.outputs["B"], principled_bsdf.inputs["Metallic"])
+    modifier = next(
+        (
+            modifier for modifier in obj.modifiers
+            if modifier.type == "NODES"
+            and (modifier.name == "EZBake" or modifier.node_group == node_group)
+        ),
+        None,
+    )
+    if modifier is None:
+        modifier = obj.modifiers.new(name="EZBake", type="NODES")
 
-#        else:
-        # --- ROUGHNESS ---
-        add_image_texture("roughness", (-300, 0))
-        # --- METALLIC ---
-        add_image_texture("metallic", (-300, -200))
+    modifier.node_group = node_group
+    if hasattr(modifier, "use_pin_to_last"):
+        modifier.use_pin_to_last = True
 
-        # --- NORMAL ---
-        if bpy.data.images.get(f'{obj.name}_normal'):
-            normal_map_node = nodes.new(type="ShaderNodeNormalMap")
-            normal_map_node.location = (-200, -400)
-
-            normal_texture_node = nodes.new(type="ShaderNodeTexImage")
-            normal_texture_node.image = bpy.data.images.get(
-                f'{obj.name}_normal')
-            normal_texture_node.location = (-300, -400)
-
-            links.new(normal_texture_node.outputs["Color"], normal_map_node.inputs["Color"])
-            links.new(normal_map_node.outputs["Normal"], principled_bsdf.inputs["Normal"])
+    modifier_properties = getattr(modifier, "properties", None)
+    modifier_inputs = getattr(modifier_properties, "inputs", None)
+    modifier_input = getattr(modifier_inputs, material_socket.identifier, None)
+    if modifier_input is not None:
+        modifier_input.value = material
+    else:
+        modifier[material_socket.identifier] = material
+    modifier.show_viewport = True
+    modifier.show_render = True
+    return modifier
 
 
 class OBJECT_OT_ez_bake_post(bpy.types.Operator):
@@ -577,6 +656,7 @@ class OBJECT_OT_ez_bake_post(bpy.types.Operator):
     
     def execute(self, context):
         obj = context.object
+        obj_props = obj.ez_bake_object_props
         
         context.scene.ez_bake_current_step = -1
         context.scene.ez_bake_steps = ""
@@ -591,8 +671,22 @@ class OBJECT_OT_ez_bake_post(bpy.types.Operator):
             if mask_image:
                 bpy.data.images.remove(mask_image)
 
-        if obj.ez_bake_object_props.setup_update_baked_material:
+        if obj_props.setup_update_baked_material:
             setup_update_baked_material(obj)
+
+        if not obj_props.add_baked_material_modifier or not obj_props.setup_update_baked_material:
+            modifier = utils.get_baked_material_modifier(obj)
+            if modifier is not None:
+                obj.modifiers.remove(modifier)
+        elif obj_props.setup_update_baked_material:
+            baked_material = bpy.data.materials.get(obj.name)
+            if baked_material is None:
+                self.report({"WARNING"}, "No baked material found; enable Setup/Update Baked Material")
+            else:
+                try:
+                    add_baked_material_modifier(obj, baked_material)
+                except (OSError, RuntimeError) as error:
+                    self.report({"WARNING"}, f"Could not add baked material modifier: {error}")
         
         return {'FINISHED'}
 

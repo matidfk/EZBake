@@ -1,0 +1,12 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Build: Copy EZBake to Blender 5.3",
+			"type": "shell",
+			"command": "mkdir -p /home/mat/.config/blender/5.3/scripts/addons/EZBake && cp -a \"${workspaceFolder}/.\" /home/mat/.config/blender/5.3/scripts/addons/EZBake/ && { pkill -x blender || true; exec \"/home/mat/.local/share/Steam/steamapps/common/Blender/blender\" --open-last; }",
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

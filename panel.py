@@ -73,6 +73,7 @@ class OBJECT_PT_ez_bake(bpy.types.Panel):
             panel.prop(obj_props, "bake_roughness")
             panel.prop(obj_props, "bake_metallic")
             panel.prop(obj_props, "bake_normal")
+            panel.prop(obj_props, "bake_ao")
             panel.prop(obj_props, "bake_emission")
             panel.prop(obj_props, "bake_alpha")
         
@@ -87,6 +88,11 @@ class OBJECT_PT_ez_bake(bpy.types.Panel):
             row = panel.row()
             row.label(text="Setup/Update baked material")
             row.prop(obj_props, "setup_update_baked_material", text="")
+
+            row = panel.row()
+            row.enabled = obj_props.setup_update_baked_material
+            row.label(text=" |   Add baked material modifier")
+            row.prop(obj_props, "add_baked_material_modifier", text="")
             
             row = panel.row()
             row.label(text="Anti-aliasing")
@@ -116,6 +122,10 @@ class OBJECT_PT_ez_bake(bpy.types.Panel):
                 row = panel.row()
                 row.label(text="Quality")
                 row.prop(obj_props, "file_format_quality", text="")
+            elif obj_props.file_format == "PNG":
+                row = panel.row()
+                row.label(text="Compression")
+                row.prop(obj_props, "file_format_compression", text="")
             # SAVE PATH
             row = panel.row()
             row.label(text="Save path")
@@ -132,10 +142,13 @@ class OBJECT_PT_ez_bake(bpy.types.Panel):
 
             if not obj_props.use_overlays:
                 panel.active = False
+            panel.operator("ez_bake.add_overlay_layer", icon="ADD")
+
             if len(obj_props.overlay_layers) == 0:
                 panel.label(text="No overlays added")
             else:
-                for layer_index, layer in enumerate(obj_props.overlay_layers):
+                for layer_index in reversed(range(len(obj_props.overlay_layers))):
+                    layer = obj_props.overlay_layers[layer_index]
                     row = panel.row()
 #                    row.label(text=f"{layer_index}")
                     row = row.row()
@@ -149,9 +162,6 @@ class OBJECT_PT_ez_bake(bpy.types.Panel):
                         case "Children":
                             row.label(text=f"{len(obj.children_recursive)} Children")
                     row.operator("ez_bake.remove_overlay_layer", icon="X", text="").index = layer_index
-                    
-            
-            panel.operator("ez_bake.add_overlay_layer", icon="ADD")
 
 
 

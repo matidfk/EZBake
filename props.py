@@ -27,6 +27,7 @@ class EzBakeObjectProps(bpy.types.PropertyGroup):
         default='JPG')
 
     file_format_quality: bpy.props.IntProperty(name="JPG Quality", min=10, max=100, default=98, subtype="PERCENTAGE")
+    file_format_compression: bpy.props.IntProperty(name="PNG Compression", min=0, max=100, default=15, subtype="PERCENTAGE")
     
     save_path: bpy.props.StringProperty(name="Save Path", description="Folder to save baked images to. Use // for relative path, leave empty to disable (image will be packed into .blend file)", default="")
 
@@ -49,6 +50,8 @@ class EzBakeObjectProps(bpy.types.PropertyGroup):
         name="Metallic", description="Bake the metallic map", default=True)
     bake_normal: bpy.props.BoolProperty(
         name="Normal", description="Bake the normal map", default=True)
+    bake_ao: bpy.props.BoolProperty(
+        name="Ambient Occlusion", description="Bake the ambient occlusion map", default=False)
     bake_emission: bpy.props.BoolProperty(
         name="Emission", description="Bake the emission map", default=False)
     bake_alpha: bpy.props.BoolProperty(
@@ -60,6 +63,7 @@ class EzBakeObjectProps(bpy.types.PropertyGroup):
         type=EzBakeOverlayLayer)
         
     setup_update_baked_material: bpy.props.BoolProperty(name="Setup/Update Baked Material", default=True)
+    add_baked_material_modifier: bpy.props.BoolProperty(name="Add Baked Material Modifier", default=True)
 
 
 
